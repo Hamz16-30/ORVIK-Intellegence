@@ -670,6 +670,50 @@ class OrvikPlatform:
         with self._lock:
             return list(self.collections.values())
 
+    def create_campaign(
+        self,
+        name: str,
+        description: str = "",
+        target_category: str = "",
+        target_country: str = "",
+    ) -> dict[str, Any]:
+        if not name.strip():
+            raise ValueError("Campaign name is required.")
+        camp = {
+            "id": "cmpg_" + uuid.uuid4().hex[:10],
+            "name": name.strip(),
+            "description": description.strip(),
+            "target_category": target_category.strip(),
+            "target_country": target_country.strip(),
+            "status": "active",
+            "created_at": utc_now_iso(),
+        }
+        with self._lock:
+            self.repo.upsert("campaigns", camp)
+            self.campaigns.set(camp["id"], camp)
+        self.record_event("campaign_created", f"Created campaign: {camp['name']}", "campaign", camp["id"])
+        return camp
+
+    def list_campaigns(self) -> list[dict[str, Any]]:
+        with self._lock:
+            items = [dict(c) for c in self.campaigns.values()]
+        items, _ = multi_level_sort(items, [(lambda r: r.get("created_at", ""), True)])
+        return items
+
+    def list_merge_undos(self) -> list[dict[str, Any]]:
+        with self._lock:
+            items = [
+                {
+                    "id": u["id"],
+                    "keeper_id": u["keeper_id"],
+                    "merged_id": u["merged_id"],
+                    "created_at": u.get("created_at", ""),
+                }
+                for u in self.merge_undos.values()
+            ]
+        items, _ = multi_level_sort(items, [(lambda r: r.get("created_at", ""), True)])
+        return items
+
     def add_schedule(
         self,
         name: str,

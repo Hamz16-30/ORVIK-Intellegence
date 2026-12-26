@@ -91,6 +91,9 @@
       else if (state.view === "leads") await renderLeads(root);
       else if (state.view === "scheduler") await renderScheduler(root);
       else if (state.view === "timeline") await renderTimeline(root);
+      else if (state.view === "campaigns") await renderCampaigns(root);
+      else if (state.view === "collections") await renderCollections(root);
+      else if (state.view === "analyzer") await renderAnalyzer(root);
     } catch (err) {
       root.innerHTML = `<div class="card"><div class="empty-state" style="color:var(--error)">Error: ${esc(err.message)}</div></div>`;
     }
@@ -113,6 +116,7 @@
           <p class="page-sub">Indexed with hand-written DynamicArray, InvertedIndex, AVLTree, and ${esc(st.algorithm || "merge")} sort (${esc(st.comparisons ?? 0)} comparisons, ${esc(st.moves ?? 0)} moves).</p>
         </div>
         <div class="btn-row">
+          <button class="btn" id="btnSaveCol">Save Collection</button>
           <button class="btn" id="btnAddCompany">Add Company</button>
           <a class="btn" href="/api/export?format=json&q=${encodeURIComponent(p.q)}&country=${encodeURIComponent(p.country)}">Export JSON</a>
           <a class="btn btn-primary" href="/api/export?format=csv&q=${encodeURIComponent(p.q)}&country=${encodeURIComponent(p.country)}">Export CSV</a>
@@ -212,6 +216,25 @@
     document.getElementById("cmpQ").onkeydown = (e) => { if (e.key === "Enter") apply(); };
     document.getElementById("pgPrev").onclick = () => { state.companies.page -= 1; renderCompanies(root); };
     document.getElementById("pgNext").onclick = () => { state.companies.page += 1; renderCompanies(root); };
+    document.getElementById("btnSaveCol").onclick = async () => {
+      const name = prompt("Name for this saved collection:");
+      if (!name || !name.trim()) return;
+      try {
+        await api("/api/collections", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: name.trim(),
+            description: `Saved filter (${data.total} matches)`,
+            company_ids: data.items.map((c) => c.id),
+            query: { q: p.q, country: p.country, min_quality: p.min_quality },
+          }),
+        });
+        showToast("Collection saved.");
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    };
     document.getElementById("btnAddCompany").onclick = () => document.getElementById("addCmpBox").classList.toggle("hidden");
     document.getElementById("cancelNewCmp").onclick = () => document.getElementById("addCmpBox").classList.add("hidden");
     document.getElementById("saveNewCmp").onclick = async () => {
@@ -623,10 +646,25 @@
   }
 
   async function renderQuality(root) {
-    const data = await api("/api/quality/duplicates");
+    const [data, undoData] = await Promise.all([
+      api("/api/quality/duplicates"),
+      api("/api/quality/undos"),
+    ]);
     const groups = data.groups || [];
+    const undos = undoData.items || [];
     root.innerHTML = `
       <div class="page-header"><div><h1 class="page-title">Data Quality & Duplicates</h1><p class="page-sub">Union-Find duplicate grouping with exact domain/reg_no checks and Levenshtein edit distance.</p></div></div>
+      ${undos.length > 0 ? `
+        <div class="card" style="margin-bottom:16px;">
+          <h3 class="card-title" style="margin-bottom:8px;">Recent Merges (Undo Available)</h3>
+          ${undos.slice(0, 5).map((u) => `
+            <div class="btn-row" style="justify-content:space-between; padding:6px 0; border-top:1px solid var(--border);">
+              <span class="mono" style="font-size:12px;">Merged ${esc(u.merged_id)} into ${esc(u.keeper_id)}</span>
+              <button class="btn btn-sm" data-undo="${esc(u.id)}">Undo Merge</button>
+            </div>
+          `).join("")}
+        </div>
+      ` : ""}
       ${groups.length === 0
         ? `<div class="card"><div class="empty-state">No duplicate candidate groups detected.</div></div>`
         : groups.map((g) => `
@@ -644,6 +682,18 @@
           </div>
         `).join("")}
     `;
+    root.querySelectorAll("[data-undo]").forEach((b) => {
+      b.onclick = async () => {
+        try {
+          await api(`/api/quality/undo/${encodeURIComponent(b.dataset.undo)}`, { method: "POST" });
+          showToast("Merge undone and records restored.");
+          refreshHealth();
+          renderQuality(root);
+        } catch (e) {
+          showToast(e.message, true);
+        }
+      };
+    });
     root.querySelectorAll("[data-merge]").forEach((b) => {
       b.onclick = async () => {
         try {
@@ -759,6 +809,115 @@
                     <td class="mono muted">${esc(ev.created_at)}</td>
                     <td><span class="badge badge-gray">${esc(ev.event_type)}</span></td>
                     <td>${esc(ev.message)}</td>
+                  </tr>
+                `).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  async function renderCampaigns(root) {
+    const data = await api("/api/campaigns");
+    const items = data.items || [];
+    root.innerHTML = `
+      <div class="page-header"><div><h1 class="page-title">Campaigns</h1><p class="page-sub">Organize target categories and countries for discovery runs.</p></div></div>
+      <div class="card" style="margin-bottom:16px;">
+        <div class="btn-row">
+          <input class="input" id="campName" placeholder="Campaign name *" style="min-width:200px;" />
+          <input class="input" id="campCat" placeholder="Target category" />
+          <input class="input" id="campCountry" placeholder="Target country" style="width:140px;" />
+          <input class="input" id="campDesc" placeholder="Description" style="min-width:200px;" />
+          <button class="btn btn-primary" id="campSave">Create Campaign</button>
+        </div>
+      </div>
+      <div class="card card-tight">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Name</th><th>Category</th><th>Country</th><th>Status</th><th>Created</th></tr></thead>
+            <tbody>
+              ${items.length === 0
+                ? `<tr><td colspan="5"><div class="empty-state">No campaigns created yet.</div></td></tr>`
+                : items.map((c) => `
+                  <tr>
+                    <td><strong>${esc(c.name)}</strong><div class="muted" style="font-size:12px;">${esc(c.description || "")}</div></td>
+                    <td>${esc(c.target_category || "—")}</td>
+                    <td>${esc(c.target_country || "—")}</td>
+                    <td><span class="badge badge-green">${esc(c.status)}</span></td>
+                    <td class="mono muted">${esc(c.created_at)}</td>
+                  </tr>
+                `).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+    document.getElementById("campSave").onclick = async () => {
+      try {
+        await api("/api/campaigns", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: document.getElementById("campName").value,
+            target_category: document.getElementById("campCat").value,
+            target_country: document.getElementById("campCountry").value,
+            description: document.getElementById("campDesc").value,
+          }),
+        });
+        showToast("Campaign created.");
+        renderCampaigns(root);
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    };
+  }
+
+  async function renderCollections(root) {
+    const data = await api("/api/collections");
+    const items = data.items || [];
+    root.innerHTML = `
+      <div class="page-header"><div><h1 class="page-title">Saved Collections</h1><p class="page-sub">Snapshots of filtered company lists persisted in SQLite.</p></div></div>
+      <div class="card card-tight">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Collection</th><th>Description</th><th>Saved IDs</th><th>Created</th></tr></thead>
+            <tbody>
+              ${items.length === 0
+                ? `<tr><td colspan="4"><div class="empty-state">No saved collections yet. Click <strong>Save Collection</strong> inside Companies.</div></td></tr>`
+                : items.map((c) => `
+                  <tr>
+                    <td><strong>${esc(c.name)}</strong></td>
+                    <td>${esc(c.description || "—")}</td>
+                    <td class="tabular">${(c.company_ids || []).length}</td>
+                    <td class="mono muted">${esc(c.created_at)}</td>
+                  </tr>
+                `).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  async function renderAnalyzer(root) {
+    const data = await api("/api/analyzer/links");
+    const pages = data.pages || [];
+    root.innerHTML = `
+      <div class="page-header"><div><h1 class="page-title">Website Analyzer</h1><p class="page-sub">Directed internal link graph and sitemap built from completed crawl jobs (${data.node_count} nodes, ${data.edge_count} internal edges).</p></div></div>
+      <div class="card card-tight">
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>URL</th><th>Title</th><th>Depth</th><th>Out Links</th></tr></thead>
+            <tbody>
+              ${pages.length === 0
+                ? `<tr><td colspan="4"><div class="empty-state">No crawled pages analyzed yet. Dispatch a job in Web Crawler.</div></td></tr>`
+                : pages.map((p) => `
+                  <tr>
+                    <td class="mono">${esc(p.url)}</td>
+                    <td>${esc(p.title || "—")}</td>
+                    <td class="tabular">${p.depth}</td>
+                    <td class="tabular">${p.out_links}</td>
                   </tr>
                 `).join("")}
             </tbody>

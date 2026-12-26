@@ -82,6 +82,13 @@ class CollectionRequest(BaseModel):
     query: dict[str, Any] = {}
 
 
+class CampaignRequest(BaseModel):
+    name: str
+    description: str = ""
+    target_category: str = ""
+    target_country: str = ""
+
+
 class ScheduleRequest(BaseModel):
     name: str
     seed_url: str
@@ -305,12 +312,35 @@ def create_app(db_path: str | Path = "data/orvik.db") -> FastAPI:
         except ValueError as exc:
             return _err(400, "INVALID_MERGE", str(exc))
 
+    @app.get("/api/quality/undos")
+    def list_undos() -> dict[str, Any]:
+        return {"items": platform.list_merge_undos()}
+
     @app.post("/api/quality/undo/{undo_id}")
     def undo(undo_id: str) -> Response:
         try:
             return JSONResponse(platform.undo_merge(undo_id))
         except KeyError:
             return _err(404, "NOT_FOUND", "Undo record not found.")
+
+    @app.get("/api/campaigns")
+    def list_campaigns() -> dict[str, Any]:
+        return {"items": platform.list_campaigns()}
+
+    @app.post("/api/campaigns")
+    def create_campaign(body: CampaignRequest) -> Response:
+        try:
+            return JSONResponse(
+                platform.create_campaign(
+                    name=body.name,
+                    description=body.description,
+                    target_category=body.target_category,
+                    target_country=body.target_country,
+                ),
+                status_code=201,
+            )
+        except ValueError as exc:
+            return _err(400, "VALIDATION_ERROR", str(exc))
 
     @app.get("/api/leads")
     def leads(stage: str = "", limit: int = Query(default=100, ge=1, le=500)) -> dict[str, Any]:
