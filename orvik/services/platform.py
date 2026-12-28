@@ -993,10 +993,12 @@ class OrvikPlatform:
             by_country: HashTable[str, int] = HashTable()
             by_category: HashTable[str, int] = HashTable()
             by_stage: HashTable[str, int] = HashTable()
+            by_source: HashTable[str, int] = HashTable()
             quality_sum = 0
             with_domain = 0
             with_email = 0
             with_phone = 0
+            qualified_leads = 0
 
             for rec in active:
                 quality_sum += int(rec.get("quality_score") or 0)
@@ -1006,16 +1008,46 @@ class OrvikPlatform:
                     with_email += 1
                 if rec.get("phone"):
                     with_phone += 1
+                if rec.get("lead_stage") == "Qualified":
+                    qualified_leads += 1
                 c = rec.get("country") or "Unknown"
                 by_country.set(c, (by_country.get(c, 0) or 0) + 1)
                 cat = rec.get("category") or "Uncategorized"
                 by_category.set(cat, (by_category.get(cat, 0) or 0) + 1)
                 st = rec.get("lead_stage") or "New"
                 by_stage.set(st, (by_stage.get(st, 0) or 0) + 1)
+                src = rec.get("source_name") or "unknown"
+                by_source.set(src, (by_source.get(src, 0) or 0) + 1)
+
+            successful_crawls = 0
+            for j in self.jobs.values():
+                if j.status == "completed":
+                    successful_crawls += 1
+
+            active_campaigns = 0
+            for camp in self.campaigns.values():
+                if camp.get("status") in ("active", "running"):
+                    active_campaigns += 1
+
+            country_rows, _ = multi_level_sort(
+                [{"key": k, "count": v} for k, v in by_country.items()],
+                [(lambda r: r["count"], True)],
+            )
+            cat_rows, _ = multi_level_sort(
+                [{"key": k, "count": v} for k, v in by_category.items()],
+                [(lambda r: r["count"], True)],
+            )
+            source_rows, _ = multi_level_sort(
+                [{"key": k, "count": v} for k, v in by_source.items()],
+                [(lambda r: r["count"], True)],
+            )
 
             total = len(active)
             return {
                 "total_companies": total,
+                "active_campaigns": active_campaigns,
+                "qualified_leads": qualified_leads,
+                "successful_crawls": successful_crawls,
                 "avg_quality": round(quality_sum / total, 1) if total else 0.0,
                 "with_domain": with_domain,
                 "with_email": with_email,
@@ -1024,9 +1056,12 @@ class OrvikPlatform:
                 "collections": len(self.collections),
                 "graph_nodes": self.graph.node_count(),
                 "graph_edges": self.graph.edge_count(),
-                "by_country": [{"key": k, "count": v} for k, v in by_country.items()],
-                "by_category": [{"key": k, "count": v} for k, v in by_category.items()],
+                "by_country": country_rows,
+                "by_category": cat_rows,
                 "by_stage": [{"key": k, "count": v} for k, v in by_stage.items()],
+                "by_source": source_rows,
+                "recent_campaigns": self.list_campaigns()[:5],
+                "recent_events": self.list_timeline(limit=6),
             }
 
     def export_companies_csv(self, records: list[dict[str, Any]]) -> str:

@@ -627,29 +627,82 @@
   // ------------------------------------------------------------------
   async function renderOverview(root) {
     const s = await api("/api/stats");
+    const topCats = (s.by_category || []).slice(0, 6);
+    const maxCat = Math.max(1, ...topCats.map((r) => r.count));
+    const topCountries = (s.by_country || []).slice(0, 6);
+    const maxCountry = Math.max(1, ...topCountries.map((r) => r.count));
+    const recentCamps = s.recent_campaigns || [];
+    const recentEvs = s.recent_events || [];
+
     root.innerHTML = `
-      <div class="page-header"><div><h1 class="page-title">Overview</h1><p class="page-sub">Live aggregates computed via hand-written HashTable.</p></div></div>
-      <div class="grid-4">
-        <div class="card"><div class="kpi-label">Total Companies</div><div class="kpi-value tabular">${s.total_companies.toLocaleString()}</div></div>
-        <div class="card"><div class="kpi-label">Avg Quality Score</div><div class="kpi-value tabular">${s.avg_quality}</div></div>
-        <div class="card"><div class="kpi-label">With Domain</div><div class="kpi-value tabular">${s.with_domain.toLocaleString()}</div></div>
-        <div class="card"><div class="kpi-label">Graph Edges</div><div class="kpi-value tabular">${s.graph_edges.toLocaleString()}</div></div>
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Intelligence Overview</h1>
+          <p class="page-sub">Live metrics computed from stored records via hand-written HashTable aggregates.</p>
+        </div>
+        <div class="btn-row">
+          <button class="btn" id="ovNewCamp">New Campaign</button>
+          <a class="btn btn-primary" href="/api/export?format=csv">Export CSV</a>
+        </div>
       </div>
+
+      <div class="grid-5">
+        <div class="card"><div class="kpi-label">Total companies discovered</div><div class="kpi-value tabular">${s.total_companies.toLocaleString()}</div></div>
+        <div class="card"><div class="kpi-label">Active campaigns</div><div class="kpi-value tabular">${(s.active_campaigns ?? 0).toLocaleString()}</div></div>
+        <div class="card"><div class="kpi-label">Qualified leads</div><div class="kpi-value tabular">${(s.qualified_leads ?? 0).toLocaleString()}</div></div>
+        <div class="card"><div class="kpi-label">Successful crawls</div><div class="kpi-value tabular">${(s.successful_crawls ?? 0).toLocaleString()}</div></div>
+        <div class="card"><div class="kpi-label">Data quality score</div><div class="kpi-value tabular">${s.avg_quality}%</div></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3 class="card-title" style="margin-bottom:12px;">Industry distribution</h3>
+          ${topCats.length === 0
+            ? `<div class="empty-state">No industry data yet.</div>`
+            : topCats.map((r) => `
+              <div class="bar-row">
+                <span class="muted">${esc(r.key)}</span>
+                <div class="bar-track"><div class="bar-fill" style="width:${Math.max(3, (r.count / maxCat) * 100)}%"></div></div>
+                <span class="tabular" style="text-align:right;">${r.count.toLocaleString()}</span>
+              </div>
+            `).join("")}
+        </div>
+        <div class="card">
+          <h3 class="card-title" style="margin-bottom:12px;">Geographic distribution</h3>
+          ${topCountries.length === 0
+            ? `<div class="empty-state">No country data yet.</div>`
+            : topCountries.map((r) => `
+              <div class="bar-row">
+                <span class="muted">${esc(r.key)}</span>
+                <div class="bar-track"><div class="bar-fill" style="background:var(--secondary); width:${Math.max(3, (r.count / maxCountry) * 100)}%"></div></div>
+                <span class="tabular" style="text-align:right;">${r.count.toLocaleString()}</span>
+              </div>
+            `).join("")}
+        </div>
+      </div>
+
       <div class="grid-2">
         <div class="card card-tight">
-          <div class="card-header"><h3 class="card-title">By Country</h3></div>
+          <div class="card-header"><h3 class="card-title">Recent activity timeline</h3><button class="btn btn-sm" id="ovViewTimeline">View all</button></div>
           <div class="table-wrap"><table><tbody>
-            ${s.by_country.length === 0 ? `<tr><td class="empty-state">No data yet.</td></tr>` : s.by_country.map((r) => `<tr><td>${esc(r.key)}</td><td class="tabular" style="text-align:right;">${r.count}</td></tr>`).join("")}
+            ${recentEvs.length === 0
+              ? `<tr><td class="empty-state">No activity yet.</td></tr>`
+              : recentEvs.map((ev) => `<tr><td><span class="badge badge-gray">${esc(ev.event_type)}</span></td><td>${esc(ev.message)}</td><td class="mono muted" style="text-align:right;">${esc(ev.created_at)}</td></tr>`).join("")}
           </tbody></table></div>
         </div>
         <div class="card card-tight">
-          <div class="card-header"><h3 class="card-title">By Lead Stage</h3></div>
+          <div class="card-header"><h3 class="card-title">Recent campaigns</h3><button class="btn btn-sm" id="ovViewCamps">Manage</button></div>
           <div class="table-wrap"><table><tbody>
-            ${s.by_stage.length === 0 ? `<tr><td class="empty-state">No data yet.</td></tr>` : s.by_stage.map((r) => `<tr><td>${esc(r.key)}</td><td class="tabular" style="text-align:right;">${r.count}</td></tr>`).join("")}
+            ${recentCamps.length === 0
+              ? `<tr><td class="empty-state">No campaigns yet.</td></tr>`
+              : recentCamps.map((c) => `<tr><td><strong>${esc(c.name)}</strong></td><td>${statusBadge(c.status)}</td><td class="tabular" style="text-align:right;">${c.pages_fetched ?? 0} fetched</td></tr>`).join("")}
           </tbody></table></div>
         </div>
       </div>
     `;
+    document.getElementById("ovNewCamp").onclick = () => setActiveNav("campaigns");
+    document.getElementById("ovViewCamps").onclick = () => setActiveNav("campaigns");
+    document.getElementById("ovViewTimeline").onclick = () => setActiveNav("timeline");
   }
 
   async function renderQuality(root) {
