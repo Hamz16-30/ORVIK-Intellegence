@@ -611,10 +611,45 @@ class OrvikPlatform:
             self.jobs.set(job.id, job)
             self.repo.upsert("crawl_jobs", job.to_db_row())
 
+    def _ingest_crawled_page(self, job: CrawlJobState, page: dict[str, Any]) -> None:
+        url = (page.get("url") or "").strip()
+        if not url:
+            return
+        domain = normalize_domain(url)
+        if not domain:
+            return
+        title = (page.get("title") or "").strip()
+        raw_name = title if title else domain
+        raw = {
+            "name": raw_name,
+            "website": url,
+            "domain": domain,
+            "source_url": url,
+            "source_name": "web_crawler",
+            "fetched_at": page.get("fetched_at") or utc_now_iso(),
+        }
+        rec = normalize_company_record(raw, default_source="web_crawler")
+        if rec is None:
+            return
+        with self._lock:
+            existing = self.query_engine.by_id.get(rec["id"])
+            if existing is not None and not existing.get("deleted"):
+                # Do not overwrite existing company fields or create duplicates
+                if not existing.get("source_url"):
+                    updated = dict(existing)
+                    updated["source_url"] = url
+                    updated["fetched_at"] = rec["fetched_at"]
+                    self.repo.upsert("companies", updated)
+                    self.query_engine.upsert(updated)
+                return
+            self.repo.upsert("companies", rec)
+            self.query_engine.upsert(rec)
+            self._index_company_edges(rec)
+
     def dispatch_crawl(self, cfg: CrawlConfig) -> dict[str, Any]:
         job = new_crawl_job(cfg)
         self._persist_job(job)
-        runner = CrawlRunner(job, on_persist=self._persist_job)
+        runner = CrawlRunner(job, on_persist=self._persist_job, on_page=self._ingest_crawled_page)
         self.runners[job.id] = runner
         runner.start()
         self.record_event("crawl_dispatched", f"Dispatched {job.mode.upper()} crawl: {job.seed_url}", "crawl_job", job.id)
@@ -627,7 +662,7 @@ class OrvikPlatform:
                 raise KeyError(job_id)
             runner = self.runners.get(job_id)
             if runner is None:
-                runner = CrawlRunner(job, on_persist=self._persist_job)
+                runner = CrawlRunner(job, on_persist=self._persist_job, on_page=self._ingest_crawled_page)
                 self.runners[job_id] = runner
         if action == "pause":
             runner.pause()
