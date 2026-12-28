@@ -109,6 +109,7 @@ class OSMImportRequest(BaseModel):
 def create_app(db_path: str | Path = "data/orvik.db") -> FastAPI:
     app = FastAPI(title="ORVIK Intelligence", version="1.0.0")
     platform = OrvikPlatform(db_path=db_path)
+    platform.start_scheduler_worker(poll_seconds=2.0)
     app.state.platform = platform
 
     static_dir = WEB_DIR / "static"

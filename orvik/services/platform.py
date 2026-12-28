@@ -75,9 +75,13 @@ class OrvikPlatform:
         self.schedule_heap: BinaryHeap[tuple[float, int, str]] = BinaryHeap(is_max=False)
         self.merge_undos: HashTable[str, dict[str, Any]] = HashTable()
         self.bench_cache: list[dict[str, Any]] = []
+        self._scheduler_stop = threading.Event()
+        self._scheduler_thread: Optional[threading.Thread] = None
+        self._running_schedules: HashSet[str] = HashSet()
         self._load_from_storage()
 
     def close(self) -> None:
+        self.stop_scheduler_worker()
         for runner in list(self.runners.values()):
             runner.stop()
         self.repo.close()
@@ -786,6 +790,84 @@ class OrvikPlatform:
                     seen.add(sid)
                     out.append(dict(s))
             return out
+
+    def run_due_schedules(self, now_ts: Optional[float] = None) -> list[dict[str, Any]]:
+        """Pop and run due schedules from the min-heap."""
+        now = time.time() if now_ts is None else now_ts
+        to_dispatch: list[tuple[dict[str, Any], CrawlConfig]] = []
+        with self._lock:
+            while not self.schedule_heap.is_empty():
+                next_ts, priority, sid = self.schedule_heap.peek()
+                if next_ts > now:
+                    break
+                self.schedule_heap.pop()
+                sched = self.schedules.get(sid)
+                if not sched or not sched.get("enabled"):
+                    continue
+                # Ignore stale heap entries superseded by a newer update
+                if abs(float(sched.get("next_run_ts") or 0) - next_ts) > 1e-6:
+                    continue
+                interval = max(10, int(sched.get("interval_seconds") or 3600))
+                if sched.get("missed_policy") == "skip" and (now - next_ts) > interval:
+                    missed_steps = int((now - next_ts) // interval) + 1
+                    sched["next_run_ts"] = next_ts + missed_steps * interval
+                    self.repo.upsert("schedules", sched)
+                    self.schedule_heap.push((sched["next_run_ts"], int(sched.get("priority") or 5), sid))
+                    self.record_event(
+                        "schedule_skipped",
+                        f"Skipped missed schedule run: {sched['name']}",
+                        "schedule",
+                        sid,
+                    )
+                    continue
+                # Avoid overlapping runs for the same schedule
+                sched["last_run_ts"] = now
+                sched["next_run_ts"] = now + interval
+                self.repo.upsert("schedules", sched)
+                self.schedule_heap.push((sched["next_run_ts"], int(sched.get("priority") or 5), sid))
+                cfg = CrawlConfig(
+                    seed_url=sched["seed_url"],
+                    mode=sched.get("mode", "bfs"),
+                    max_depth=int(sched.get("max_depth", 1)),
+                    max_pages=int(sched.get("max_pages", 10)),
+                    respect_robots=True,
+                    allow_private_ips=False,
+                )
+                to_dispatch.append((dict(sched), cfg))
+
+        dispatched_jobs: list[dict[str, Any]] = []
+        for sched_snap, cfg in to_dispatch:
+            job = self.dispatch_crawl(cfg)
+            self.record_event(
+                "schedule_ran",
+                f"Executed schedule '{sched_snap['name']}' as job {job['id']}",
+                "schedule",
+                sched_snap["id"],
+            )
+            dispatched_jobs.append(job)
+        return dispatched_jobs
+
+    def start_scheduler_worker(self, poll_seconds: float = 2.0) -> None:
+        if self._scheduler_thread and self._scheduler_thread.is_alive():
+            return
+        self._scheduler_stop.clear()
+
+        def _loop() -> None:
+            while not self._scheduler_stop.is_set():
+                try:
+                    self.run_due_schedules()
+                except Exception:
+                    pass
+                self._scheduler_stop.wait(timeout=poll_seconds)
+
+        self._scheduler_thread = threading.Thread(target=_loop, daemon=True, name="orvik-scheduler")
+        self._scheduler_thread.start()
+
+    def stop_scheduler_worker(self) -> None:
+        self._scheduler_stop.set()
+        if self._scheduler_thread and self._scheduler_thread.is_alive():
+            self._scheduler_thread.join(timeout=2.0)
+        self._scheduler_thread = None
 
     # ------------------------------------------------------------------
     # Phase 10: HashTable Aggregates & Formula-Neutralized Export
