@@ -743,6 +743,7 @@ class OrvikPlatform:
         description: str = "",
         target_category: str = "",
         target_country: str = "",
+        seed_url: str = "",
     ) -> dict[str, Any]:
         if not name.strip():
             raise ValueError("Campaign name is required.")
@@ -752,6 +753,8 @@ class OrvikPlatform:
             "description": description.strip(),
             "target_category": target_category.strip(),
             "target_country": target_country.strip(),
+            "seed_url": seed_url.strip(),
+            "job_ids_json": "[]",
             "status": "active",
             "created_at": utc_now_iso(),
         }
@@ -759,13 +762,90 @@ class OrvikPlatform:
             self.repo.upsert("campaigns", camp)
             self.campaigns.set(camp["id"], camp)
         self.record_event("campaign_created", f"Created campaign: {camp['name']}", "campaign", camp["id"])
-        return camp
+        return dict(camp)
 
     def list_campaigns(self) -> list[dict[str, Any]]:
         with self._lock:
-            items = [dict(c) for c in self.campaigns.values()]
+            items = []
+            for c in self.campaigns.values():
+                d = dict(c)
+                job_ids = json_loads(d.get("job_ids_json"), [])
+                d["job_ids"] = job_ids
+                fetched = 0
+                failed = 0
+                for jid in job_ids:
+                    j = self.jobs.get(jid)
+                    if j:
+                        fetched += j.pages_fetched
+                        failed += j.pages_failed
+                d["pages_fetched"] = fetched
+                d["pages_failed"] = failed
+                items.append(d)
         items, _ = multi_level_sort(items, [(lambda r: r.get("created_at", ""), True)])
         return items
+
+    def run_campaign(
+        self,
+        campaign_id: str,
+        seed_url: str = "",
+        mode: str = "bfs",
+        max_depth: int = 1,
+        max_pages: int = 10,
+    ) -> dict[str, Any]:
+        with self._lock:
+            camp = self.campaigns.get(campaign_id)
+            if not camp:
+                raise KeyError(campaign_id)
+            url = (seed_url or camp.get("seed_url") or "").strip()
+            if not url:
+                raise ValueError("A seed URL is required to run a campaign crawl.")
+        cfg = CrawlConfig(
+            seed_url=url,
+            mode=mode if mode in ("bfs", "dfs") else "bfs",
+            max_depth=max(0, min(5, int(max_depth))),
+            max_pages=max(1, min(200, int(max_pages))),
+            respect_robots=True,
+            allow_private_ips=False,
+        )
+        job = self.dispatch_crawl(cfg)
+        with self._lock:
+            camp = self.campaigns.get(campaign_id)
+            assert camp is not None
+            job_ids = json_loads(camp.get("job_ids_json"), [])
+            job_ids.append(job["id"])
+            camp["seed_url"] = url
+            camp["job_ids_json"] = json_dumps(job_ids)
+            camp["status"] = "running"
+            self.repo.upsert("campaigns", camp)
+            self.campaigns.set(campaign_id, camp)
+        self.record_event("campaign_run", f"Campaign '{camp['name']}' dispatched job {job['id']}", "campaign", campaign_id)
+        return {"campaign": dict(camp), "job": job}
+
+    def get_campaign_results(self, campaign_id: str) -> dict[str, Any]:
+        with self._lock:
+            camp = self.campaigns.get(campaign_id)
+            if not camp:
+                raise KeyError(campaign_id)
+            job_ids = json_loads(camp.get("job_ids_json"), [])
+            jobs_out = []
+            pages_fetched = 0
+            pages_failed = 0
+            for jid in job_ids:
+                j = self.jobs.get(jid)
+                if j:
+                    pub = j.to_public_dict()
+                    jobs_out.append(pub)
+                    pages_fetched += j.pages_fetched
+                    pages_failed += j.pages_failed
+            return {
+                "campaign": dict(camp),
+                "jobs": jobs_out,
+                "summary": {
+                    "job_count": len(jobs_out),
+                    "pages_fetched": pages_fetched,
+                    "pages_failed": pages_failed,
+                },
+            }
 
     def list_merge_undos(self) -> list[dict[str, Any]]:
         with self._lock:

@@ -87,6 +87,14 @@ class CampaignRequest(BaseModel):
     description: str = ""
     target_category: str = ""
     target_country: str = ""
+    seed_url: str = ""
+
+
+class CampaignRunRequest(BaseModel):
+    seed_url: str = ""
+    mode: str = "bfs"
+    max_depth: int = Field(default=1, ge=0, le=5)
+    max_pages: int = Field(default=10, ge=1, le=200)
 
 
 class ScheduleRequest(BaseModel):
@@ -337,11 +345,36 @@ def create_app(db_path: str | Path = "data/orvik.db") -> FastAPI:
                     description=body.description,
                     target_category=body.target_category,
                     target_country=body.target_country,
+                    seed_url=body.seed_url,
                 ),
                 status_code=201,
             )
         except ValueError as exc:
             return _err(400, "VALIDATION_ERROR", str(exc))
+
+    @app.post("/api/campaigns/{campaign_id}/run")
+    def run_campaign(campaign_id: str, body: CampaignRunRequest) -> Response:
+        try:
+            return JSONResponse(
+                platform.run_campaign(
+                    campaign_id=campaign_id,
+                    seed_url=body.seed_url,
+                    mode=body.mode,
+                    max_depth=body.max_depth,
+                    max_pages=body.max_pages,
+                )
+            )
+        except KeyError:
+            return _err(404, "NOT_FOUND", "Campaign not found.")
+        except ValueError as exc:
+            return _err(400, "VALIDATION_ERROR", str(exc))
+
+    @app.get("/api/campaigns/{campaign_id}/results")
+    def campaign_results(campaign_id: str) -> Response:
+        try:
+            return JSONResponse(platform.get_campaign_results(campaign_id))
+        except KeyError:
+            return _err(404, "NOT_FOUND", "Campaign not found.")
 
     @app.get("/api/leads")
     def leads(stage: str = "", limit: int = Query(default=100, ge=1, le=500)) -> dict[str, Any]:

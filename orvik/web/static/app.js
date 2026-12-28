@@ -829,36 +829,44 @@
     const data = await api("/api/campaigns");
     const items = data.items || [];
     root.innerHTML = `
-      <div class="page-header"><div><h1 class="page-title">Campaigns</h1><p class="page-sub">Organize target categories and countries for discovery runs.</p></div></div>
+      <div class="page-header"><div><h1 class="page-title">Campaigns</h1><p class="page-sub">Create targeted crawl campaigns, run them, and inspect real fetched results.</p></div></div>
       <div class="card" style="margin-bottom:16px;">
         <div class="btn-row">
-          <input class="input" id="campName" placeholder="Campaign name *" style="min-width:200px;" />
-          <input class="input" id="campCat" placeholder="Target category" />
-          <input class="input" id="campCountry" placeholder="Target country" style="width:140px;" />
-          <input class="input" id="campDesc" placeholder="Description" style="min-width:200px;" />
+          <input class="input" id="campName" placeholder="Campaign name *" style="min-width:180px;" />
+          <input class="input" id="campSeed" placeholder="Seed URL (https://...)" style="min-width:220px;" />
+          <input class="input" id="campCat" placeholder="Target category" style="width:140px;" />
+          <input class="input" id="campCountry" placeholder="Country" style="width:100px;" />
+          <input class="input" id="campDesc" placeholder="Description" style="min-width:160px;" />
           <button class="btn btn-primary" id="campSave">Create Campaign</button>
         </div>
       </div>
       <div class="card card-tight">
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Name</th><th>Category</th><th>Country</th><th>Status</th><th>Created</th></tr></thead>
+            <thead><tr><th>Name</th><th>Seed URL</th><th>Jobs</th><th>Fetched / Failed</th><th>Status</th><th>Action</th></tr></thead>
             <tbody>
               ${items.length === 0
-                ? `<tr><td colspan="5"><div class="empty-state">No campaigns created yet.</div></td></tr>`
+                ? `<tr><td colspan="6"><div class="empty-state">No campaigns created yet.</div></td></tr>`
                 : items.map((c) => `
                   <tr>
-                    <td><strong>${esc(c.name)}</strong><div class="muted" style="font-size:12px;">${esc(c.description || "")}</div></td>
-                    <td>${esc(c.target_category || "—")}</td>
-                    <td>${esc(c.target_country || "—")}</td>
-                    <td><span class="badge badge-green">${esc(c.status)}</span></td>
-                    <td class="mono muted">${esc(c.created_at)}</td>
+                    <td><strong>${esc(c.name)}</strong><div class="muted" style="font-size:12px;">${esc([c.target_category, c.target_country].filter(Boolean).join(" · ") || c.description || "")}</div></td>
+                    <td class="mono">${esc(c.seed_url || "—")}</td>
+                    <td class="tabular">${(c.job_ids || []).length}</td>
+                    <td class="tabular">${c.pages_fetched ?? 0} / ${c.pages_failed ?? 0}</td>
+                    <td>${statusBadge(c.status)}</td>
+                    <td>
+                      <div class="btn-row">
+                        <button class="btn btn-sm btn-primary" data-camp-run="${esc(c.id)}" data-camp-seed="${esc(c.seed_url || "")}">Run Crawl</button>
+                        <button class="btn btn-sm" data-camp-res="${esc(c.id)}">Results</button>
+                      </div>
+                    </td>
                   </tr>
                 `).join("")}
             </tbody>
           </table>
         </div>
       </div>
+      <div id="campResultsBox" class="card hidden" style="margin-top:16px;"></div>
     `;
     document.getElementById("campSave").onclick = async () => {
       try {
@@ -867,6 +875,7 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             name: document.getElementById("campName").value,
+            seed_url: document.getElementById("campSeed").value,
             target_category: document.getElementById("campCat").value,
             target_country: document.getElementById("campCountry").value,
             description: document.getElementById("campDesc").value,
@@ -878,6 +887,45 @@
         showToast(e.message, true);
       }
     };
+    root.querySelectorAll("[data-camp-run]").forEach((btn) => {
+      btn.onclick = async () => {
+        let seed = btn.dataset.campSeed || "";
+        if (!seed) {
+          seed = prompt("Enter seed URL to crawl (https://...):") || "";
+          if (!seed.trim()) return;
+        }
+        try {
+          const out = await api(`/api/campaigns/${encodeURIComponent(btn.dataset.campRun)}/run`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ seed_url: seed.trim(), mode: "bfs", max_depth: 1, max_pages: 10 }),
+          });
+          showToast(`Dispatched crawl job ${out.job.id}`);
+          renderCampaigns(root);
+        } catch (e) {
+          showToast(e.message, true);
+        }
+      };
+    });
+    root.querySelectorAll("[data-camp-res]").forEach((btn) => {
+      btn.onclick = async () => {
+        const box = document.getElementById("campResultsBox");
+        try {
+          const res = await api(`/api/campaigns/${encodeURIComponent(btn.dataset.campRes)}/results`);
+          box.classList.remove("hidden");
+          box.innerHTML = `
+            <h3 class="card-title" style="margin-bottom:8px;">Results: ${esc(res.campaign.name)} (${res.summary.job_count} jobs, ${res.summary.pages_fetched} fetched, ${res.summary.pages_failed} failed)</h3>
+            ${res.jobs.length === 0
+              ? `<div class="muted" style="font-size:13px;">No crawl jobs run for this campaign yet.</div>`
+              : `<table><thead><tr><th>Job ID</th><th>Seed</th><th>Status</th><th>Fetched / Failed</th></tr></thead><tbody>
+                  ${res.jobs.map((j) => `<tr><td class="mono">${esc(j.id)}</td><td class="mono">${esc(j.seed_url)}</td><td>${statusBadge(j.status)}</td><td class="tabular">${j.pages_fetched} / ${j.pages_failed}</td></tr>`).join("")}
+                </tbody></table>`}
+          `;
+        } catch (e) {
+          showToast(e.message, true);
+        }
+      };
+    });
   }
 
   async function renderCollections(root) {

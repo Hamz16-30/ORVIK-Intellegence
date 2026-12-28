@@ -42,6 +42,8 @@ CREATE TABLE IF NOT EXISTS campaigns (
     description TEXT DEFAULT '',
     target_category TEXT DEFAULT '',
     target_country TEXT DEFAULT '',
+    seed_url TEXT DEFAULT '',
+    job_ids_json TEXT DEFAULT '[]',
     status TEXT DEFAULT 'active',
     created_at TEXT DEFAULT ''
 );
@@ -125,7 +127,7 @@ _TABLE_COLUMNS: dict[str, list[str]] = {
         "fetched_at", "quality_score", "lead_score", "lead_stage",
         "merged_into", "deleted",
     ],
-    "campaigns": ["id", "name", "description", "target_category", "target_country", "status", "created_at"],
+    "campaigns": ["id", "name", "description", "target_category", "target_country", "seed_url", "job_ids_json", "status", "created_at"],
     "crawl_jobs": [
         "id", "seed_url", "mode", "max_depth", "max_pages", "max_domains",
         "rate_limit_ms", "status", "pages_fetched", "pages_failed", "error_count",
@@ -161,6 +163,12 @@ class SQLiteRepository:
             self._conn.execute("PRAGMA journal_mode=WAL;")
             self._conn.execute("PRAGMA synchronous=NORMAL;")
             self._conn.executescript(SCHEMA_SQL)
+            # Safe migration for existing databases created before campaign crawl fields
+            cols = {row[1] for row in self._conn.execute("PRAGMA table_info(campaigns)").fetchall()}
+            if "seed_url" not in cols:
+                self._conn.execute("ALTER TABLE campaigns ADD COLUMN seed_url TEXT DEFAULT ''")
+            if "job_ids_json" not in cols:
+                self._conn.execute("ALTER TABLE campaigns ADD COLUMN job_ids_json TEXT DEFAULT '[]'")
             self._conn.commit()
 
     def close(self) -> None:
