@@ -308,7 +308,7 @@ class OrvikPlatform:
                     domain_items.append({"domain": d, "company_id": c["id"], "name": c["name"], "country": c.get("country", "")})
 
             counts = {
-                "all": len(all_companies) + len(domain_items),
+                "all": len(all_companies),
                 "companies": len(all_companies),
                 "leads": len(leads),
                 "domains": len(domain_items),
