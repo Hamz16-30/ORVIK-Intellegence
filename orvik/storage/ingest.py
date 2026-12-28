@@ -48,14 +48,14 @@ def normalize_company_record(raw: dict[str, Any], default_source: str = "csv_imp
         website = "https://" + domain
 
     reg_no = _pick(raw, "reg_no", "CompanyNumber", "lei", "LEI", "registration_number")
-    city = _pick(raw, "city", "addr:city", "RegAddress.PostTown", "legal_address_city")
-    country = _pick(raw, "country", "addr:country", "RegAddress.Country", "legal_address_country")
-    address = _pick(raw, "address", "addr:street", "RegAddress.AddressLine1", "legal_address_first_line")
+    city = _pick(raw, "city", "addr:city", "RegAddress.PostTown", "legal_address_city", "Entity.LegalAddress.City")
+    country = _pick(raw, "country", "addr:country", "RegAddress.Country", "legal_address_country", "Entity.LegalAddress.Country")
+    address = _pick(raw, "address", "addr:street", "RegAddress.AddressLine1", "legal_address_first_line", "Entity.LegalAddress.FirstAddressLine")
     house = _pick(raw, "addr:housenumber")
     if house and address and house not in address:
         address = f"{house} {address}".strip()
-    postcode = _pick(raw, "postcode", "addr:postcode", "RegAddress.PostCode", "postal_code")
-    category = _pick(raw, "category", "office", "shop", "amenity", "industry", "SICCode.SicText_1", "entity_category")
+    postcode = _pick(raw, "postcode", "addr:postcode", "RegAddress.PostCode", "postal_code", "Entity.LegalAddress.PostalCode")
+    category = _pick(raw, "category", "office", "shop", "amenity", "industry", "SICCode.SicText_1", "entity_category", "Entity.EntityCategory")
     phone = _pick(raw, "phone", "contact:phone", "telephone")
     email = _pick(raw, "email", "contact:email")
     opening_hours = _pick(raw, "opening_hours")
