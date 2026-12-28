@@ -233,20 +233,48 @@ class OrvikPlatform:
             )
             key_fn = _SORT_FIELD_MAP.get(sort_by, _SORT_FIELD_MAP["quality_score"])
             reverse = sort_dir.lower() != "asc"
-            if sort_by in ("quality_score", "lead_score") and algorithm in ("counting", "radix"):
-                sorted_items, stats = ALGORITHMS[algorithm](items, key=key_fn, reverse=reverse)
+            requested = (algorithm or "merge").strip().lower()
+            slow_algos = {"bubble", "selection", "insertion"}
+            slow_cap = 2000
+            int_algos = {"counting", "radix"}
+            int_fields = {"quality_score", "lead_score"}
+            capped = False
+            note = ""
+
+            if requested not in ALGORITHMS:
+                effective = "merge"
+                capped = True
+                note = f"Unknown algorithm '{requested}'; fell back to merge sort."
+            elif requested in int_algos and sort_by not in int_fields:
+                effective = "merge"
+                capped = True
+                note = f"{requested} sort requires an integer field; fell back to merge sort for '{sort_by}'."
+            elif requested in slow_algos and len(items) > slow_cap:
+                effective = "merge"
+                capped = True
+                note = f"{requested} sort is capped above {slow_cap:,} items (O(n^2)); fell back to merge sort."
             else:
+                effective = requested
+
+            if effective in ("merge", "insertion"):
                 sorted_items, stats = multi_level_sort(
                     items,
                     specs=[(key_fn, reverse), (_SORT_FIELD_MAP["name"], False)],
-                    algorithm="merge",
+                    algorithm=effective,
                 )
+            else:
+                sorted_items, stats = ALGORITHMS[effective](items, key=key_fn, reverse=reverse)
+            stats.capped = capped
+            stats.note = note
+
             paged = QueryEngine.paginate(sorted_items, page=page, page_size=page_size)
             paged["sort_stats"] = {
                 "algorithm": stats.algorithm,
                 "comparisons": stats.comparisons,
                 "moves": stats.moves,
                 "size": stats.size,
+                "capped": stats.capped,
+                "note": stats.note,
             }
             return paged
 

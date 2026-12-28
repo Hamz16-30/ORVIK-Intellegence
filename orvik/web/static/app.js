@@ -140,11 +140,18 @@
           </select>
           <select class="select" id="cmpAlgo">
             <option value="merge" ${p.algorithm === "merge" ? "selected" : ""}>Algo: Merge (stable)</option>
+            <option value="quick" ${p.algorithm === "quick" ? "selected" : ""}>Algo: Quick (3-way)</option>
+            <option value="heap" ${p.algorithm === "heap" ? "selected" : ""}>Algo: Heap</option>
+            <option value="shell" ${p.algorithm === "shell" ? "selected" : ""}>Algo: Shell</option>
             <option value="counting" ${p.algorithm === "counting" ? "selected" : ""}>Algo: Counting (int)</option>
             <option value="radix" ${p.algorithm === "radix" ? "selected" : ""}>Algo: Radix (int)</option>
+            <option value="insertion" ${p.algorithm === "insertion" ? "selected" : ""}>Algo: Insertion (cap 2k)</option>
+            <option value="selection" ${p.algorithm === "selection" ? "selected" : ""}>Algo: Selection (cap 2k)</option>
+            <option value="bubble" ${p.algorithm === "bubble" ? "selected" : ""}>Algo: Bubble (cap 2k)</option>
           </select>
           <button class="btn btn-primary" id="cmpApply">Apply</button>
         </div>
+        ${st.capped && st.note ? `<div style="padding:10px 20px; background:var(--warning-subtle); color:var(--on-warning-subtle); border-bottom:1px solid var(--border); font-size:13px;"><strong>Sort notice:</strong> ${esc(st.note)}</div>` : ""}
 
         <div class="table-wrap">
           <table>
